@@ -9,10 +9,12 @@
 # Jul 30, 2022: improved the speed of associations
 # Jul 31, 2022: added a header line in output
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
+# Dec 26, 2026: tested variants in blocks to speed up associations; added --block
+# Dec 26, 2026: replaced missing genotypes with the SNP mean
 
 import pgenlib
 import numpy as np
-from scipy.stats import chi2
+from scipy.special import chdtrc
 from scipy import linalg
 import sys
 import os
@@ -79,7 +81,32 @@ def get_parser():
                         default=20,
                         help="min minor allele count",
                         metavar="<count>")
+    parser.add_argument("-n", "--block",
+                        dest="block",
+                        type=int,
+                        default=500,
+                        help="number of variants to test at a time",
+                        metavar="<count>")
     return parser
+
+def center_genotypes(int8_x, mat_x):
+    '''
+    Fill mat_x with centered genotypes (variants in rows).
+    Missing genotypes (-9) are replaced with the variant mean.
+    Return allele counts and numbers of nonmissing genotypes.
+    '''
+    np.copyto(mat_x, int8_x)
+    is_miss = None
+    obs_cts = np.full([int8_x.shape[0],1], int8_x.shape[1], dtype=np.float32)
+    if int8_x.min() < 0:
+        is_miss = int8_x < 0
+        mat_x[is_miss] = 0
+        obs_cts -= is_miss.sum(axis=1, keepdims=True)
+    x_sums = mat_x.sum(axis=1, keepdims=True)
+    mat_x -= x_sums/np.maximum(obs_cts, 1)
+    if is_miss is not None:
+        mat_x[is_miss] = 0
+    return x_sums, obs_cts
 
 
 if __name__ == "__main__":
@@ -87,11 +114,14 @@ if __name__ == "__main__":
     
     print("*******************************************************************")
     print("* SLEMM-GWA by Jicai Jiang")
-    print("* Last Modified: Thu, 02 Mar 2023")
+    print("* Last Modified: Sat, 26 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()
     # check arguments
+    if args.block < 1:
+        print("Error: --block must be a positive integer.")
+        sys.exit(1)
     pgen = None
     psam = None
     pvar = None
@@ -167,7 +197,8 @@ if __name__ == "__main__":
         model_snp_ct = int(fp.readline().strip().split(',')[1])
         snp_var = float(fp.readline().strip().split(',')[1])
         err_var = float(fp.readline().strip().split(',')[1])
-    print("Block size is", block_size)
+    print("Window size is", block_size)
+    print("Number of variants tested at a time is", args.block)
     print("SNP var is", snp_var)
     print("ERR var is", err_var)
     tau = err_var/snp_var
@@ -321,7 +352,7 @@ if __name__ == "__main__":
     
     if block_size > ksnp_ct:
         block_size = int(ksnp_ct/2)*2
-        print("\nWarning: Block size in SLEMM was too big and reduced to", block_size)
+        print("\nWarning: Window size in SLEMM was too big and reduced to", block_size)
     
     ksnp_idx = np.array(ksnp_list, np.uint32)
     block_step = int(block_size/2)
@@ -356,9 +387,10 @@ if __name__ == "__main__":
         rvars = np.empty(block_size, dtype=np.float32)
         mat_h = np.empty([block_size,block_size], dtype=np.float32)
         mat_c = np.empty([block_size,block_size], dtype=np.float32)
-        int8vec_x = np.empty(sample_ct, dtype=np.int8)
-        vec_x = np.empty(sample_ct, dtype=np.float32)
-        vec_zx = np.empty(block_size, dtype=np.float32)
+        # genotypes of the variants tested at a time
+        test_size = min(args.block, tested_var_ct)
+        int8mat_x = np.empty([test_size,sample_ct], dtype=np.int8)
+        fltmat_x = np.empty([test_size,sample_ct], dtype=np.float32)
         
         half_int8 = np.empty([block_step,sample_ct], dtype=np.int8)
         half = np.empty([block_step,sample_ct], dtype=np.float32)
@@ -370,10 +402,9 @@ if __name__ == "__main__":
             print("  Proccessing block", i)
             if i == 0 or i == block_ct-1:
                 pf.read_list(blocks[i], buf1)
-                buf2 = buf1.astype('float32')
-                buf2_rmeans = buf2.mean(axis=1, keepdims=True)
+                buf2_sums, buf2_obs = center_genotypes(buf1, buf2)
+                buf2_rmeans = buf2_sums/np.maximum(buf2_obs, 1)
                 rvars = ((2.-buf2_rmeans) * buf2_rmeans/2.)[:,0]
-                buf2 -= buf2_rmeans
                 if(not is_one_rr):
                     buf2 *= vec_rr
                 if(not (is_one_rr and is_const_covar)):
@@ -386,10 +417,10 @@ if __name__ == "__main__":
                 buf2[:block_step,] = half
                 rvars[:block_step] = half_rvars
                 pf.read_list(blocks[i][block_step:], half_int8)
-                half = half_int8.astype('float32')
-                half_rmeans = half.mean(axis=1, keepdims=True)
+                half = np.empty([block_step,sample_ct], dtype=np.float32)
+                half_sums, half_obs = center_genotypes(half_int8, half)
+                half_rmeans = half_sums/np.maximum(half_obs, 1)
                 half_rvars = ((2.-half_rmeans) * half_rmeans/2.)[:,0]
-                half -= half_rmeans
                 if(not is_one_rr):
                     half *= vec_rr
                 if(not (is_one_rr and is_const_covar)):
@@ -405,30 +436,35 @@ if __name__ == "__main__":
             np.copyto(mat_corner, mat_h[block_step:,block_step:])
             mat_h.ravel()[::mat_h.shape[1]+1] += model_snp_ct*tau*rvars
             mat_c, low = linalg.cho_factor(mat_h, overwrite_a=True)
-            for j in range(block_bound[i,0], block_bound[i,1]):
-                if j % 1000 == 0:
-                    print("    Scanning variant", j)
-                pf.read(j, int8vec_x)
-                vec_x = int8vec_x.astype('float32')
-                vec_x_sum = vec_x.sum()
-                if vec_x_sum <= args.mac or (2*sample_ct - vec_x_sum) <= args.mac:
-                    st_xx[j-chr_start_idx] = np.nan
-                    st_xy[j-chr_start_idx] = np.nan
-                    continue
-                vec_x -= vec_x_sum/sample_ct
-                st_xy[j-chr_start_idx] = np.dot(vec_x, vec_y)
+            bound_start = int(block_bound[i,0])
+            bound_end = int(block_bound[i,1])
+            for start_idx in range(bound_start, bound_end, test_size):
+                # the last set of variants may be smaller than test_size
+                end_idx = min(start_idx + test_size, bound_end)
+                print("    Scanning variants", start_idx, "-", end_idx-1)
+                int8_x = int8mat_x[:(end_idx-start_idx),]
+                pf.read_range(start_idx, end_idx, int8_x)
+                mat_x = fltmat_x[:(end_idx-start_idx),]
+                x_sums, obs_cts = center_genotypes(int8_x, mat_x)
+                is_rare = np.logical_or(x_sums <= args.mac, (2*obs_cts - x_sums) <= args.mac)[:,0]
+                xy = np.matmul(mat_x, vec_y)
                 if(not is_one_rr):
-                    vec_x *= vec_rr
+                    mat_x *= vec_rr
                 if(not (is_one_rr and is_const_covar)):
-                    vec_x -= np.dot(Q, np.dot(np.transpose(Q), vec_x))
-                vec_zx = np.dot(buf2, vec_x)
-                st_xx[j-chr_start_idx] = np.dot(vec_x, vec_x) - np.dot(vec_zx, linalg.cho_solve((mat_c, low), vec_zx))
+                    mat_x -= np.matmul(np.matmul(mat_x,Q), np.transpose(Q))
+                mat_zx = np.matmul(buf2, np.transpose(mat_x))
+                xx = np.einsum('ij,ij->i', mat_x, mat_x)
+                xx -= np.einsum('ij,ij->j', mat_zx, linalg.cho_solve((mat_c, low), mat_zx))
+                xy[is_rare] = np.nan
+                xx[is_rare] = np.nan
+                st_xy[(start_idx-chr_start_idx):(end_idx-chr_start_idx)] = xy
+                st_xx[(start_idx-chr_start_idx):(end_idx-chr_start_idx)] = xx
     # compute statistics for report
     st_xx /= tau
     beta = st_xy/st_xx * cfactor
     serr = np.sqrt((snp_var*cfactor)/st_xx)
     chisq = np.square(beta/serr)
-    pval = chi2.sf(chisq,1)
+    pval = chdtrc(1, chisq.astype('float64')) # same as scipy.stats.chi2.sf
     print("Computed association statistics.")
     
     # write stats to output file

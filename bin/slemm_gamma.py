@@ -7,10 +7,11 @@
 # Jul 30, 2022: improved the speed of associations
 # Jul 31, 2022: added a header line in output
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
+# Dec 26, 2026: replaced missing genotypes with the SNP mean
 
 import pgenlib
 import numpy as np
-from scipy.stats import chi2
+from scipy.special import chdtrc
 from scipy import linalg
 import sys
 import os
@@ -110,7 +111,7 @@ if __name__ == "__main__":
     
     print("*******************************************************************")
     print("* SLEMM-Gamma by Jicai Jiang")
-    print("* Last Modified: Thu, 02 Mar 2023")
+    print("* Last Modified: Sat, 26 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()
@@ -305,12 +306,21 @@ if __name__ == "__main__":
             print("    Scanning variant", var_idx)
         pf.read(var_idx, int8vec_x)
         vec_x = int8vec_x.astype('float32')
+        # replace missing genotypes (-9) with the variant mean
+        is_miss = None
+        obs_ct = sample_ct
+        if int8vec_x.min() < 0:
+            is_miss = int8vec_x < 0
+            vec_x[is_miss] = 0
+            obs_ct = sample_ct - np.count_nonzero(is_miss)
         vec_x_sum = vec_x.sum()
-        if vec_x_sum <= args.mac or (2*sample_ct - vec_x_sum) <= args.mac:
+        if vec_x_sum <= args.mac or (2*obs_ct - vec_x_sum) <= args.mac:
             xy[list_idx] = np.nan
             xx[list_idx] = np.nan
             continue
-        vec_x -= vec_x_sum/sample_ct
+        vec_x -= vec_x_sum/obs_ct
+        if is_miss is not None:
+            vec_x[is_miss] = 0
         xy[list_idx] = np.dot(vec_x, vec_y)
         if(not is_one_rr):
             vec_x *= vec_rr
@@ -322,7 +332,7 @@ if __name__ == "__main__":
     beta = xy/xx * cfactor
     serr = np.sqrt((snp_var*cfactor)/xx)
     chisq = np.square(beta/serr)
-    pval = chi2.sf(chisq,1)
+    pval = chdtrc(1, chisq.astype('float64')) # same as scipy.stats.chi2.sf
     print("Computed association statistics.")
     
     # Write stats to output file.
