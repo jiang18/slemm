@@ -2,9 +2,9 @@
 
 # Jan 11, 2022: enabled the use of reliability
 # Jan 13, 2022: corrected genotype centering
-# Jan 26, 2022: reduced block size if it is > # of model SNPs on a chr
+# Jan 26, 2022: reduced window size if it is > # of model SNPs on a chr
 # Mar 10, 2022: renamed SSGP (ssgp) to SLEMM (slemm)
-# May 26, 2022: forced block size to an even number if > # of model SNPs
+# May 26, 2022: forced window size to an even number if > # of model SNPs
 # Jul 02, 2022: printed the last modified date
 # Jul 30, 2022: improved the speed of associations
 # Jul 31, 2022: added a header line in output
@@ -168,7 +168,7 @@ if __name__ == "__main__":
     # SLEMM gstat file
     # Compute correction factor
     cfactor = None
-    block_size = None
+    window_size = None
     with open(gsfile) as fp:
         next(fp)
         # sum_xx = 0.0
@@ -179,7 +179,7 @@ if __name__ == "__main__":
             elem = line.strip().split()
             x = float(elem[7])
             y = float(elem[8])
-            block_size = int(elem[10])
+            window_size = int(elem[10])
             # sum_xx += x*x
             # sum_xy += x*y
             sum_r += y/x
@@ -197,8 +197,8 @@ if __name__ == "__main__":
         model_snp_ct = int(fp.readline().strip().split(',')[1])
         snp_var = float(fp.readline().strip().split(',')[1])
         err_var = float(fp.readline().strip().split(',')[1])
-    print("Window size is", block_size)
-    print("Number of variants tested at a time is", args.block)
+    print("Window size (inherited from slemm --lmm --window_size) is", window_size)
+    print("Block size (number of variants to test at a time) is", args.block)
     print("SNP var is", snp_var)
     print("ERR var is", err_var)
     tau = err_var/snp_var
@@ -350,31 +350,31 @@ if __name__ == "__main__":
     print("Count of variants to be tested is", tested_var_ct)
     print("Count of model variants to be used is", ksnp_ct)
     
-    if block_size > ksnp_ct:
-        block_size = int(ksnp_ct/2)*2
-        print("\nWarning: Window size in SLEMM was too big and reduced to", block_size)
+    if window_size > ksnp_ct:
+        window_size = int(ksnp_ct/2)*2
+        print("\nWarning: Window size in SLEMM was too big and reduced to", window_size)
     
     ksnp_idx = np.array(ksnp_list, np.uint32)
-    block_step = int(block_size/2)
-    block_ext = int(block_step/2)
-    block_ct = int((ksnp_ct-block_step)/block_step)
+    window_step = int(window_size/2)
+    window_ext = int(window_step/2)
+    window_ct = int((ksnp_ct-window_step)/window_step)
     
-    blocks = []
-    for i in range(block_ct):
-        blocks.append(ksnp_idx[i*block_step:i*block_step+block_size])
-    if (ksnp_ct-block_step) % block_step != 0:
-        blocks.append(ksnp_idx[(ksnp_ct-block_size):ksnp_ct])
-    block_ct = len(blocks)
+    windows = []
+    for i in range(window_ct):
+        windows.append(ksnp_idx[i*window_step:i*window_step+window_size])
+    if (ksnp_ct-window_step) % window_step != 0:
+        windows.append(ksnp_idx[(ksnp_ct-window_size):ksnp_ct])
+    window_ct = len(windows)
     
-    block_bound = np.empty([block_ct,2], np.uint32)
-    block_bound[0,0] = chr_start_idx
-    block_bound[0,1] = blocks[0][block_size-block_ext]
-    for i in range(1,block_ct):
-        block_bound[i,0] = block_bound[i-1,1]
-        block_bound[i,1] = blocks[i][block_size-block_ext]
-    block_bound[block_ct-1,1] = chr_end_idx + 1
-    print("\nCompleted building blocks:")
-    print(block_bound)
+    window_bound = np.empty([window_ct,2], np.uint32)
+    window_bound[0,0] = chr_start_idx
+    window_bound[0,1] = windows[0][window_size-window_ext]
+    for i in range(1,window_ct):
+        window_bound[i,0] = window_bound[i-1,1]
+        window_bound[i,1] = windows[i][window_size-window_ext]
+    window_bound[window_ct-1,1] = chr_end_idx + 1
+    print("\nCompleted building windows:")
+    print(window_bound)
     
     # read pgen/bed file
     # compute intermediate terms for assoc tests, xx and xy
@@ -382,26 +382,26 @@ if __name__ == "__main__":
     st_xx = np.empty(tested_var_ct, dtype=np.float32)
     st_xy = np.empty(tested_var_ct, dtype=np.float32)
     with pgenlib.PgenReader(pgen.encode(), raw_sample_ct = raw_sample_ct, sample_subset = sample_subset) as pf:
-        buf1 = np.empty([block_size,sample_ct], dtype=np.int8)
-        buf2 = np.empty([block_size,sample_ct], dtype=np.float32)
-        rvars = np.empty(block_size, dtype=np.float32)
-        mat_h = np.empty([block_size,block_size], dtype=np.float32)
-        mat_c = np.empty([block_size,block_size], dtype=np.float32)
+        buf1 = np.empty([window_size,sample_ct], dtype=np.int8)
+        buf2 = np.empty([window_size,sample_ct], dtype=np.float32)
+        rvars = np.empty(window_size, dtype=np.float32)
+        mat_h = np.empty([window_size,window_size], dtype=np.float32)
+        mat_c = np.empty([window_size,window_size], dtype=np.float32)
         # genotypes of the variants tested at a time
-        test_size = min(args.block, tested_var_ct)
-        int8mat_x = np.empty([test_size,sample_ct], dtype=np.int8)
-        fltmat_x = np.empty([test_size,sample_ct], dtype=np.float32)
+        block_size = min(args.block, tested_var_ct)
+        int8mat_x = np.empty([block_size,sample_ct], dtype=np.int8)
+        fltmat_x = np.empty([block_size,sample_ct], dtype=np.float32)
         
-        half_int8 = np.empty([block_step,sample_ct], dtype=np.int8)
-        half = np.empty([block_step,sample_ct], dtype=np.float32)
-        half_rvars = np.empty(block_step, dtype=np.float32)
-        mat_corner = np.empty([block_step,block_step], dtype=np.float32)
+        half_int8 = np.empty([window_step,sample_ct], dtype=np.int8)
+        half = np.empty([window_step,sample_ct], dtype=np.float32)
+        half_rvars = np.empty(window_step, dtype=np.float32)
+        mat_corner = np.empty([window_step,window_step], dtype=np.float32)
         
-        print("There are", block_ct, "blocks.")
-        for i in range(block_ct):
-            print("  Proccessing block", i)
-            if i == 0 or i == block_ct-1:
-                pf.read_list(blocks[i], buf1)
+        print("There are", window_ct, "windows.")
+        for i in range(window_ct):
+            print("  Processing window", i)
+            if i == 0 or i == window_ct-1:
+                pf.read_list(windows[i], buf1)
                 buf2_sums, buf2_obs = center_genotypes(buf1, buf2)
                 buf2_rmeans = buf2_sums/np.maximum(buf2_obs, 1)
                 rvars = ((2.-buf2_rmeans) * buf2_rmeans/2.)[:,0]
@@ -411,13 +411,13 @@ if __name__ == "__main__":
                     buf2 -= np.matmul(np.matmul(buf2,Q), np.transpose(Q))
                 mat_h = np.matmul(buf2, np.transpose(buf2))
                 
-                half = buf2[block_step:,]
-                half_rvars = rvars[block_step:]
+                half = buf2[window_step:,]
+                half_rvars = rvars[window_step:]
             else:
-                buf2[:block_step,] = half
-                rvars[:block_step] = half_rvars
-                pf.read_list(blocks[i][block_step:], half_int8)
-                half = np.empty([block_step,sample_ct], dtype=np.float32)
+                buf2[:window_step,] = half
+                rvars[:window_step] = half_rvars
+                pf.read_list(windows[i][window_step:], half_int8)
+                half = np.empty([window_step,sample_ct], dtype=np.float32)
                 half_sums, half_obs = center_genotypes(half_int8, half)
                 half_rmeans = half_sums/np.maximum(half_obs, 1)
                 half_rvars = ((2.-half_rmeans) * half_rmeans/2.)[:,0]
@@ -426,21 +426,21 @@ if __name__ == "__main__":
                 if(not (is_one_rr and is_const_covar)):
                     half -= np.matmul(np.matmul(half,Q), np.transpose(Q))
                 
-                buf2[block_step:,] = half
-                rvars[block_step:] = half_rvars
-                mat_h[:block_step,:block_step] = mat_corner
-                mat_h[:block_step,block_step:] = np.matmul(buf2[:block_step,], np.transpose(half))
-                mat_h[block_step:,:block_step] = np.transpose(mat_h[:block_step,block_step:])
-                mat_h[block_step:,block_step:] = np.matmul(half, np.transpose(half))
+                buf2[window_step:,] = half
+                rvars[window_step:] = half_rvars
+                mat_h[:window_step,:window_step] = mat_corner
+                mat_h[:window_step,window_step:] = np.matmul(buf2[:window_step,], np.transpose(half))
+                mat_h[window_step:,:window_step] = np.transpose(mat_h[:window_step,window_step:])
+                mat_h[window_step:,window_step:] = np.matmul(half, np.transpose(half))
             
-            np.copyto(mat_corner, mat_h[block_step:,block_step:])
+            np.copyto(mat_corner, mat_h[window_step:,window_step:])
             mat_h.ravel()[::mat_h.shape[1]+1] += model_snp_ct*tau*rvars
             mat_c, low = linalg.cho_factor(mat_h, overwrite_a=True)
-            bound_start = int(block_bound[i,0])
-            bound_end = int(block_bound[i,1])
-            for start_idx in range(bound_start, bound_end, test_size):
-                # the last set of variants may be smaller than test_size
-                end_idx = min(start_idx + test_size, bound_end)
+            bound_start = int(window_bound[i,0])
+            bound_end = int(window_bound[i,1])
+            for start_idx in range(bound_start, bound_end, block_size):
+                # the last set of variants may be smaller than block_size
+                end_idx = min(start_idx + block_size, bound_end)
                 print("    Scanning variants", start_idx, "-", end_idx-1)
                 int8_x = int8mat_x[:(end_idx-start_idx),]
                 pf.read_range(start_idx, end_idx, int8_x)
