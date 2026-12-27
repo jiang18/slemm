@@ -15,7 +15,7 @@ SLEMM consists of one C++ program (`slemm`) and two Python programs (`slemm_gamm
 ### Compilation of `slemm`
 1. Requirements
     - Linux x86_64
-    - [Intel oneAPI Base & HPC Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/toolkits.html)
+    - [Intel oneAPI Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/toolkits.html)
     - Eigen >= 3.3.7
 2. Change the Eigen path in `Makefile`. 
 3. On the command line type `make` while in the directory containing the `Makefile`.
