@@ -6,7 +6,7 @@ SLEMM consists of one C++ program (`slemm`) and two Python programs (`slemm_gamm
 ### Binary executables
 - Binary executables are available in the [Releases](https://github.com/jiang18/slemm/releases/latest).
 - `*-x86_64-linux.zip` contains three standalone executables: `slemm`, `slemm_gamma`, and `slemm_gwa`.
-- `slemm` is statically compiled with Intel oneAPI DPC++/C++ Compiler 2026.3, oneMKL, and Eigen 3.3.9.
+- `slemm` is statically compiled with Intel oneAPI DPC++/C++ Compiler 2026.3, oneMKL 2026.3, and Eigen 3.3.9.
 - `slemm_gamma` and `slemm_gwa` are standalone executables built with PyInstaller. They require glibc 2.17 or newer (e.g., CentOS 7).
 
 > [!NOTE]
