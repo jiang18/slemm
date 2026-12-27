@@ -81,6 +81,9 @@
 > [!NOTE]
 > `--beta_weight_parameters` will overwrite the SNP weights of `--snp_weight_name` if both options are set.
 
+> [!NOTE]
+> `--lmm` always uses equal SNP weights and ignores both options.
+
 ### Options specific to `--reml`
 | Option | Argument | Type | Description |
 |-------|-------|-------|--------------|
