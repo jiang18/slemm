@@ -1,5 +1,13 @@
 # Change Log
 
+## Dec 26, 2026 (v0.91.0)
+- Sped up `slemm`, particularly genotype reading and `--pred`.
+- Sped up `slemm_gwa` by testing SNPs in blocks. Added `--block` to set the number of SNPs per block (default=500).
+- `slemm_gwa` and `slemm_gamma` now replace missing genotypes with the SNP mean.
+- `slemm` now warns if missing genotypes are found.
+- Fixed `--beta_weight_parameters`, which was ignored if either parameter was 1 (e.g., `1,25`).
+- `slemm --lmm` now always uses equal SNP weights.
+
 ## Aug 18, 2024 (v0.90.1)
 - Enhanced the iterative weighting scheme. For details, see [the benchmarking results](https://github.com/jiang18/gwablup_vs_slemm).
 - Resolved an issue in the --pred functionality present in version 0.89.7. 
