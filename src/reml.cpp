@@ -29,9 +29,7 @@ void H0_quadform_mv(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = m(i*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], nn, mg, &mat1(0,j));
 		}
 		ZPv.noalias() +=  mat1 * (w.segment(i*subset_size,subset_size).asDiagonal() * (mat1.transpose() * v_adj));
 	}
@@ -39,9 +37,7 @@ void H0_quadform_mv(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = m(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], nn, mg, &mat2(0,j));
 		}
 		ZPv.noalias() +=  mat2 * (w.tail(num_left_cols).asDiagonal() * (mat2.transpose() * v_adj));
 	}
@@ -72,9 +68,7 @@ void H0_ldet_mv(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = m(i*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], nn, mg, &mat1(0,j));
 		}
 		loo.noalias() +=  mat1 * (w.segment(i*subset_size,subset_size).asDiagonal() * (mat1.transpose() * rv));
 	}
@@ -82,9 +76,7 @@ void H0_ldet_mv(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = m(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], nn, mg, &mat2(0,j));
 		}
 		loo.noalias() +=  mat2 * (w.tail(num_left_cols).asDiagonal() * (mat2.transpose() * rv));
 	}
@@ -137,9 +129,7 @@ MatrixXf weighted_rmatvec(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = m(i*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], nn, mg, &mat1(0,j));
 		}
 		loo.middleRows(i*subset_size,subset_size).noalias() =  w.segment(i*subset_size,subset_size).asDiagonal() * (mat1.transpose() * v);
 	}
@@ -147,9 +137,7 @@ MatrixXf weighted_rmatvec(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = m(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], nn, mg, &mat2(0,j));
 		}
 		loo.bottomRows(num_left_cols).noalias() =  w.tail(num_left_cols).asDiagonal() * (mat2.transpose() * v);
 	}
@@ -175,9 +163,7 @@ MatrixXf rmatvec(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = m(i*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], nn, mg, &mat1(0,j));
 		}
 		loo.middleRows(i*subset_size,subset_size).noalias() = mat1.transpose() * v;
 	}
@@ -185,9 +171,7 @@ MatrixXf rmatvec(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = m(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], nn, mg, &mat2(0,j));
 		}
 		loo.bottomRows(num_left_cols).noalias() =  mat2.transpose() * v;
 	}
@@ -213,9 +197,7 @@ MatrixXf matvec(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = m(i*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], nn, mg, &mat1(0,j));
 		}
 		loo.noalias() += mat1 * v.middleRows(i*subset_size,subset_size);
 	}
@@ -223,9 +205,7 @@ MatrixXf matvec(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = m(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<nn; k+=2, ++kk) {
-				mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], nn, mg, &mat2(0,j));
 		}
 		loo.noalias() +=  mat2 * v.bottomRows(num_left_cols);
 	}
@@ -928,9 +908,7 @@ void LMC_REML(
 			for(int i=0; i<V.cols(); ++i) {
 				int j = variants[i];
 				float mg = gm[j];
-				for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-					V(kk,i) = (Z[j][k] + Z[j][k+1]) - mg;
-				}
+				unpack_genotypes(Z[j], n, mg, &V(0,i));
 			}
 			VectorXf VtPy = V.transpose() * Py;
 			
@@ -952,9 +930,7 @@ void LMC_REML(
 				#pragma omp parallel for
 				for(int j=wds; j<wds+window_size; ++j) {
 					float mg = gm[j];
-					for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-						Z_wd(kk,j-wds) = (Z[j][k] + Z[j][k+1]) - mg;
-					}
+					unpack_genotypes(Z[j], n, mg, &Z_wd(0,j-wds));
 				}
 				Z_wd.array().colwise() *= r_rsqrt.array();  // added January 11, 2022 for using reliability in GWA
 				Z_wd = Z_wd - Q * (Q.transpose() * Z_wd);

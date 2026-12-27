@@ -1,4 +1,3 @@
-#include <bitset>
 #include "slemm.h"
 
 void computeTotalGeneticValuePLINK(
@@ -85,51 +84,79 @@ void computeTotalGeneticValuePLINK(
 
 	unsigned snp_num = bmarker.size();
 	unsigned indi_num = indi.size();
-	unsigned i=0, j=0, k=0;
-	//get the index of last true SNP
-	unsigned last_true_snp = -1;
-	for(i=snp_num-1; i>=0; i--)
-		if(bmarker[i] == true) {last_true_snp = i; break;}
-	if(last_true_snp == -1) throw("\nNo SNPs found both in estimate file and in genotype file.\n");
+	unsigned i=0;
+	// indices of the SNPs to be used
+	std::vector<unsigned> snp_idx;
+	for(i=0; i<snp_num; ++i) if(bmarker[i]) snp_idx.push_back(i);
+	if(snp_idx.empty()) throw("\nNo SNPs found both in estimate file and in genotype file.\n");
 
 	//read binary genotype file
 	std::string binary_genotype_file = binary_genotype_file_prefix + ".bed";
 	ifs.open(binary_genotype_file, std::ifstream::binary);
 	std::cout<<"Reading PLINK BED file from ["+binary_genotype_file+"] in SNP-major format..."<<std::endl;
 	// g = Z * alpha
-	VectorXi zvec(indi_num);
 	VectorXd tgv;
 	tgv.setZero(indi_num);
 
-	char ch[1];
-	std::bitset<8> b;
-	for(i=0; i<3; i++) ifs.read(ch,1); // skip the first three bytes
 	// Read genotype in SNP-major mode
 	// 00  Homozygous for first allele in .bim file
 	// 11  Homozygous for second allele in .bim file
 	// 01  Missing genotype
 	// 10  Heterozygous
-	for(j=0; j<snp_num; j++){
-		if(!bmarker[j]){
-			for(i=0; i<indi_num; i+=4) ifs.read(ch,1);
-			continue;
-		}
-		for(i=0; i<indi_num;){
-			ifs.read(ch,1);
+	// allele counts of the four individuals in a byte: [0] as is and [1] with alleles flipped
+	std::vector<double> gtable(2*256*4);
+	std::vector<unsigned> mtable(256, 0); // number of missing genotypes in a byte
+	for(int g=0; g<256; ++g) for(int t=0; t<4; ++t) {
+		int code = (g >> (2*t)) & 3;
+		int count = (code & 1) + (code >> 1);
+		gtable[g*4+t] = count;
+		gtable[(256+g)*4+t] = 2 - count;
+		if(code == 1) mtable[g] ++;
+	}
+	// Read a batch of SNPs at a time, and then process individuals in parallel.
+	// SNP effects are summed in the same order for every individual regardless of threads.
+	const size_t snp_bytes = (size_t(indi_num) + 3) / 4;
+	const size_t batch_size = 500;
+	const size_t chunk_bytes = 1024;
+	const int chunk_num = (snp_bytes + chunk_bytes - 1) / chunk_bytes;
+	std::vector<char> bed_buf(snp_bytes * std::min(batch_size, snp_idx.size()));
+	unsigned long long missing_num = 0;
+	for(size_t s0=0; s0<snp_idx.size(); s0+=batch_size) {
+		const size_t batch_num = std::min(batch_size, snp_idx.size() - s0);
+		for(size_t s=0; s<batch_num; ++s) {
+			// no seeking between adjacent SNPs, which would discard the file buffer
+			if(s0+s == 0 || snp_idx[s0+s] != snp_idx[s0+s-1] + 1) ifs.seekg(3 + std::streamoff(snp_idx[s0+s]) * std::streamoff(snp_bytes));
+			ifs.read(&bed_buf[s*snp_bytes], snp_bytes);
 			if(!ifs) throw("Error: problem with the BED file ... has the FAM/BIM file been changed?");
-			b=ch[0];
-			k=0;
-			while(k < 7 && i < indi_num){
-				zvec(i) = b[k++] + b[k++];
-				i++;
-		   }
 		}
-		if(bflip[j]) zvec = 2 - zvec.array();
-		tgv += zvec.cast<double>() * alpha[j];
-		if(j==last_true_snp) break;
+		#pragma omp parallel for schedule(static) reduction(+:missing_num)
+		for(int c=0; c<chunk_num; ++c) {
+			const size_t byte_start = c * chunk_bytes;
+			const size_t byte_end = std::min(byte_start + chunk_bytes, snp_bytes);
+			const size_t full_end = std::min(byte_end, size_t(indi_num) / 4); // bytes with four individuals
+			for(size_t s=0; s<batch_num; ++s) {
+				const unsigned char* bed_row = reinterpret_cast<const unsigned char*>(&bed_buf[s*snp_bytes]);
+				const double eff = alpha[snp_idx[s0+s]];
+				const double* table = &gtable[bflip[snp_idx[s0+s]] ? 256*4 : 0];
+				size_t p = byte_start;
+				for(; p<full_end; ++p) {
+					const double* t = table + size_t(bed_row[p])*4;
+					double* out = tgv.data() + p*4;
+					for(int q=0; q<4; ++q) out[q] += t[q] * eff;
+					missing_num += mtable[bed_row[p]];
+				}
+				for(; p<byte_end; ++p) {
+					for(size_t q=0; p*4+q<indi_num; ++q) {
+						tgv[p*4+q] += table[size_t(bed_row[p])*4+q] * eff;
+						if(((bed_row[p] >> (2*q)) & 3) == 1) missing_num ++;
+					}
+				}
+			}
+		}
 	}
 	ifs.clear();
 	ifs.close();
+	if(missing_num > 0) std::cout<<"Warning: "<<missing_num<<" missing genotypes are found and treated as heterozygous."<<std::endl;
 	
 	std::ofstream ofs;
 	ofs.open(output_file);

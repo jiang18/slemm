@@ -14,7 +14,7 @@ int main(int argc, char **argv)
 	std::cout<<"*******************************************************************"<<std::endl;
 	std::cout<<"* SLEMM by Jicai Jiang"<<std::endl;
 	std::cout<<"* Stochastic-Lanczos-Expedited Mixed Models"<<std::endl;
-	std::cout<<"* Version 0.90.1 (August 18, 2024)"<<std::endl;
+	std::cout<<"* Version 0.91.0 (December 26, 2026)"<<std::endl;
 	std::cout<<"* (C) 2021-present, Jicai Jiang, NC State University"<<std::endl;
 	std::cout<<"*******************************************************************"<<std::endl;
 	
@@ -267,6 +267,10 @@ void option(int option_num, char **option_str) {
 	
 	if(!(pred_flag || reml_flag || lmm_flag || wls_flag)) throw("\nError: --lmm OR --reml OR --pred OR --wls is missing.\n");
 	
+	// set threads
+	if(num_threads > 100 || num_threads < 1) throw("\nError: --num_threads is out of [1,100].\n");
+	omp_set_num_threads(num_threads);
+	
 	// predict total genetic values
 	if(pred_flag) {
 		std::cout<<"Calculating total genetic values."<<std::endl;
@@ -293,7 +297,6 @@ void option(int option_num, char **option_str) {
 	if(min_maf < 0 || min_maf >= 0.5) throw("\nError: --min_maf is out of [0, 0.5).\n");
 	if(min_hwep < 0 || min_hwep >= 1) throw("\nError: --min_hwe_pval is out of [0, 1).\n");
 	if(output_file.empty()) throw("\nError: --output_file is required for analysis.\n");
-	if(num_threads > 100 || num_threads < 1) throw("\nError: --num_threads is out of [1,100].\n");
 	if(subset_size<10 || subset_size>5000) throw("\nError: --subset_size is out of [10, 5000].\n");
 	
 	if(num_rand_prob<3 || num_rand_prob>3000) throw("\nError: --num_rand_prob is out of [3, 3000].\n");
@@ -309,12 +312,16 @@ void option(int option_num, char **option_str) {
 		if(window_size<10 || window_size>5000) throw("\nError: --window_size is out of [10, 5000] for --lmm.\n");
 	} else if(window_size<0) throw("\nError: --window_size is negative.\n");
 	
+	// GWAS uses equal SNP weights, as slemm_gwa and slemm_gamma assume
+	if(lmm_flag && (!marker_effvar_weight_name.empty() || beta_pdf_params.first != 1 || beta_pdf_params.second != 1)) {
+		std::cout<<"\nWarning: --lmm uses equal SNP weights; --snp_weight_name and --beta_weight_parameters are ignored.\n";
+		marker_effvar_weight_name = "";
+		beta_pdf_params = std::make_pair(1, 1);
+	}
 	if((reml_flag || lmm_flag) && !marker_group.empty()) {
 		std::cout<<"\nWarning: --snp_set_name is temporarily disabled in --reml or --lmm.\n";
 		marker_group = "";
 	}
-	// set threads
-	omp_set_num_threads(num_threads);
 	// input data
 	// read phenotype file
 	std::map<std::string, std::pair<float, float> > indi2pheno_weight = read_phenotype_file(phen_file, trait_name, error_variance_weight_name);

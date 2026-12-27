@@ -54,9 +54,7 @@ void weighted_least_squares(
 		#pragma omp parallel for
 		for(int j=0; j<subset_size; ++j) {
 			float mg = gm(i*subset_size+j);
-			for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-				mat1(kk,j) = (Z[i*subset_size+j][k] + Z[i*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[i*subset_size+j], n, mg, &mat1(0,j));
 		}
 		mat1.array().colwise() *= r_rsqrt.array();
 		mat1 = mat1 - Q * (Q.transpose() * mat1);
@@ -71,9 +69,7 @@ void weighted_least_squares(
 			#pragma omp parallel for
 			for(int j=0; j<subset_size; ++j) {
 				float mg = gm(ip*subset_size+j);
-				for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-					mat2(kk,j) = (Z[ip*subset_size+j][k] + Z[ip*subset_size+j][k+1]) - mg;
-				}
+				unpack_genotypes(Z[ip*subset_size+j], n, mg, &mat2(0,j));
 			}
 			mat2.array().colwise() *= r_rsqrt.array();
 			XtX.block(ip*subset_size,i*subset_size,subset_size,subset_size) = mat2.transpose() * mat1;
@@ -86,9 +82,7 @@ void weighted_least_squares(
 			#pragma omp parallel for
 			for(int j=0; j<num_left_cols; ++j) {
 				float mg = gm(num_subsets*subset_size+j);
-				for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-					mat2(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-				}
+				unpack_genotypes(Z[num_subsets*subset_size+j], n, mg, &mat2(0,j));
 			}
 			mat2.array().colwise() *= r_rsqrt.array();
 			XtX.block(num_subsets*subset_size,i*subset_size,num_left_cols,subset_size) = mat2.transpose() * mat1;
@@ -102,9 +96,7 @@ void weighted_least_squares(
 		#pragma omp parallel for
 		for(int j=0; j<num_left_cols; ++j) {
 			float mg = gm(num_subsets*subset_size+j);
-			for(int k=0, kk=0; kk<n; k+=2, ++kk) {
-				mat1(kk,j) = (Z[num_subsets*subset_size+j][k] + Z[num_subsets*subset_size+j][k+1]) - mg;
-			}
+			unpack_genotypes(Z[num_subsets*subset_size+j], n, mg, &mat1(0,j));
 		}
 		mat1.array().colwise() *= r_rsqrt.array();
 		mat1 = mat1 - Q * (Q.transpose() * mat1);

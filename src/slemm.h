@@ -34,6 +34,25 @@
 
 using namespace Eigen;
 
+// Convert the genotype bits of a SNP into centered genotypes, 4 individuals (one byte) at a time.
+// It reads the 64-bit words underlying std::vector<bool> in libstdc++.
+struct genotype_table {
+	float v[256][4];
+	genotype_table() {
+		for(int i=0; i<256; ++i) for(int j=0; j<4; ++j) v[i][j] = ((i>>(2*j))&1) + ((i>>(2*j+1))&1);
+	}
+};
+inline void unpack_genotypes(const std::vector<bool>& z, const int n, const float mean, float* out) {
+	static const genotype_table table;
+	const unsigned char* bytes = reinterpret_cast<const unsigned char*>(z.begin()._M_p);
+	const int n4 = n/4*4;
+	for(int i=0; i<n4; i+=4) {
+		const float* t = table.v[bytes[i>>2]];
+		for(int j=0; j<4; ++j) out[i+j] = t[j] - mean;
+	}
+	for(int i=n4; i<n; ++i) out[i] = (z[2*size_t(i)] + z[2*size_t(i)+1]) - mean;
+}
+
 inline bool file_check (const std::string& name) {
     std::ifstream f(name.c_str());
     return f.good();

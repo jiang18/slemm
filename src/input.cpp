@@ -1,4 +1,3 @@
-#include <bitset>
 #include "slemm.h"
 #include "snphwe.h"
 
@@ -347,40 +346,47 @@ void read_plink_bin_geno_file_and_generate_pxvb_data(
 	unsigned snp_num = bmarker.size();
 	unsigned indi_num = bindi.size();
 	unsigned j=0, k=0;
-	char ch[1];
-	std::bitset<8> b;
-	for(i=0; i<3; i++) ifs.read(ch,1); // skip the first three bytes
+	// indices of the individuals to be kept
+	std::vector<unsigned> indi_idx;
+	for(i=0; i<indi_num; ++i) if(bindi[i]) indi_idx.push_back(i);
+	const unsigned indi_keep_num = indi_idx.size();
+	const size_t snp_bytes = (size_t(indi_num) + 3) / 4;
 	// Read genotype in SNP-major mode
 	// 00  Homozygous for first allele in .bim file
 	// 11  Homozygous for second allele in .bim file
 	// 01  Missing genotype
 	// 10  Heterozygous
-	unsigned snp_indx=0, indi_indx=0;
-	for(j=0, snp_indx=0; j<snp_num; j++){
-		if(!bmarker[j]){
-			for(i=0; i<indi_num; i+=4) ifs.read(ch,1);
-			continue;
+	// Read a batch of SNPs at a time and then convert them in parallel.
+	const unsigned batch_size = 1000;
+	std::vector<char> bed_buf(snp_bytes * std::min(size_t(batch_size), marker_set_in_kmat.size()));
+	unsigned long long missing_num = 0;
+	unsigned snp_indx=0;
+	ifs.seekg(3); // skip the first three bytes
+	for(j=0; snp_indx<marker_set_in_kmat.size(); ){
+		unsigned batch_num = 0;
+		while(batch_num < batch_size && j < snp_num) {
+			if(bmarker[j++]) {
+				ifs.read(&bed_buf[batch_num*snp_bytes], snp_bytes);
+				if(!ifs) throw("\nError: problem with the BED file. Has the FAM/BIM file been changed?\n");
+				batch_num ++;
+			} else ifs.seekg(snp_bytes, std::ios::cur);
 		}
-		for(i=0, indi_indx=0; i<indi_num;){
-			ifs.read(ch,1);
-			if(!ifs) throw("\nError: problem with the BED file. Has the FAM/BIM file been changed?\n");
-			b=ch[0];
-			k=0;
-			while(k < 7 && i < indi_num){
-				if(!bindi[i]) k+=2;
-				else{
-					// kmat[snp_indx][indi_indx++] = b[k++];
-					// kmat[snp_indx][indi_indx++] = b[k++];
-					if(b[k++]) indi_indx++;
-					else kmat[snp_indx][indi_indx++] = false;
-					if(b[k++]) indi_indx++;
-					else kmat[snp_indx][indi_indx++] = false;
-				}
-				i++;
+		#pragma omp parallel for reduction(+:missing_num)
+		for(int s=0; s<int(batch_num); ++s) {
+			const unsigned char* bed_row = reinterpret_cast<const unsigned char*>(&bed_buf[s*snp_bytes]);
+			std::vector<bool>& krow = kmat[snp_indx+s]; // initialized with true
+			for(unsigned t=0; t<indi_keep_num; ++t) {
+				unsigned g = (bed_row[indi_idx[t]>>2] >> ((indi_idx[t]&3)<<1)) & 3;
+				if(!(g & 1)) krow[2*size_t(t)] = false;
+				if(!(g & 2)) krow[2*size_t(t)+1] = false;
+				if(g == 1) missing_num ++;
 			}
 		}
-		snp_indx++;
-		if(snp_indx==marker_set_in_kmat.size()) break;
+		snp_indx += batch_num;
+	}
+	if(missing_num > 0) {
+		std::cout<<"Warning: "<<missing_num<<" missing genotypes are found and treated as heterozygous."<<std::endl;
+		std::cout<<"         Filling missing genotypes before running SLEMM is recommended."<<std::endl;
 	}
 	ifs.clear();
 	ifs.close();
@@ -410,7 +416,7 @@ void read_plink_bin_geno_file_and_generate_pxvb_data(
 		exit(1);
 	}
 	// update marker weights using minor allele frequency
-	if(beta_pdf_params.first != 1 && beta_pdf_params.second != 1) {
+	if(beta_pdf_params.first != 1 || beta_pdf_params.second != 1) {
 		update_weight_by_maf(beta_pdf_params, marker2maf, marker2group_weight);
 	}
 
