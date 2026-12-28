@@ -2,7 +2,7 @@
 
 ## Dec 26, 2026 (v0.91.0)
 - Sped up `slemm`, particularly genotype reading and `--pred`.
-- Sped up `slemm_gwa` by testing SNPs in blocks and reusing null-model computations. Added `--block` to set the number of SNPs per block (default=500).
+- Sped up `slemm_gwa` by testing SNPs in blocks and reusing null-model computations.
 - Sped up `slemm_gamma` when covariates are fitted.
 - `slemm_gwa` and `slemm_gamma` now use one thread by default.
 - `slemm_gwa` and `slemm_gamma` now replace missing genotypes with the SNP mean.
