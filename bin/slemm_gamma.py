@@ -8,13 +8,18 @@
 # Jul 31, 2022: added a header line in output
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
 # Dec 26, 2026: replaced missing genotypes with the SNP mean
+# Dec 27, 2026: used one thread by default; sped up covariate adjustment
+
+import os
+# Use one thread by default. This must be done before importing numpy.
+# Setting OMP_NUM_THREADS when running the program overrides it.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import pgenlib
 import numpy as np
 from scipy.special import chdtrc
 from scipy import linalg
 import sys
-import os
 import time
 
 '''
@@ -105,13 +110,31 @@ def mean_wo_outliers(x):
         print("Removed outliers")
     return(rsum/rcnt)
 
+def covar_adjusted_ss(mat_x, Q):
+    '''
+    Compute sums of squares of mat_x rows after adjusting for covariates.
+    '''
+    chunk = 20000
+    x_ss = np.zeros(mat_x.shape[0], dtype=np.float64)
+    mat_xq = np.zeros([mat_x.shape[0],Q.shape[1]], dtype=np.float64)
+    for i in range(0, mat_x.shape[1], chunk):
+        sub_x = mat_x[:,i:(i+chunk)]
+        x_ss += [np.dot(x, x) for x in sub_x]
+        mat_xq += np.matmul(sub_x, Q[i:(i+chunk)])
+    res = x_ss - np.square(mat_xq).sum(axis=1)
+    # compute residuals for accuracy if covariates explain much of a variant
+    for i in np.flatnonzero(res < 0.5*x_ss):
+        vec_r = mat_x[i] - np.dot(Q, mat_xq[i].astype(np.float32))
+        res[i] = np.dot(vec_r, vec_r)
+    return res
+
 
 if __name__ == "__main__":
     start = time.time()
     
     print("*******************************************************************")
     print("* SLEMM-Gamma by Jicai Jiang")
-    print("* Last Modified: Sat, 26 Dec 2026")
+    print("* Last Modified: Sun, 27 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()
@@ -299,6 +322,12 @@ if __name__ == "__main__":
     vec_x = np.empty(sample_ct, dtype=np.float32)
     xx = np.empty(tested_var_ct, dtype=np.float32)
     xy = np.empty(tested_var_ct, dtype=np.float32)
+    adjust_covar = not (is_one_rr and is_const_covar)
+    # Covariates are adjusted for a batch of variants at a time.
+    batch_size = 32
+    batch_idx = []
+    if adjust_covar:
+        mat_x = np.empty([batch_size,sample_ct], dtype=np.float32)
     pf = pgenlib.PgenReader(pgen.encode(), raw_sample_ct = raw_sample_ct, sample_subset = sample_subset)
     for list_idx in range(tested_var_ct):
         var_idx = list_idx + args.begin
@@ -324,9 +353,16 @@ if __name__ == "__main__":
         xy[list_idx] = np.dot(vec_x, vec_y)
         if(not is_one_rr):
             vec_x *= vec_rr
-        if(not (is_one_rr and is_const_covar)):
-            vec_x -= np.dot(Q, np.dot(np.transpose(Q), vec_x))
-        xx[list_idx] = np.dot(vec_x, vec_x)
+        if adjust_covar:
+            mat_x[len(batch_idx)] = vec_x
+            batch_idx.append(list_idx)
+            if len(batch_idx) == batch_size:
+                xx[batch_idx] = covar_adjusted_ss(mat_x, Q)
+                batch_idx = []
+        else:
+            xx[list_idx] = np.dot(vec_x, vec_x)
+    if len(batch_idx) > 0:
+        xx[batch_idx] = covar_adjusted_ss(mat_x[:len(batch_idx)], Q)
     
     # Compute final statistics for report.
     beta = xy/xx * cfactor

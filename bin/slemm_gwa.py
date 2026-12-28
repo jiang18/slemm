@@ -11,13 +11,19 @@
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
 # Dec 26, 2026: tested variants in blocks to speed up associations; added --block
 # Dec 26, 2026: replaced missing genotypes with the SNP mean
+# Dec 27, 2026: used one thread by default; improved precision for large samples
+# Dec 27, 2026: reused window computations for model variants; reduced memory use
+
+import os
+# Use one thread by default. This must be done before importing numpy.
+# Setting OMP_NUM_THREADS when running the program overrides it.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import pgenlib
 import numpy as np
 from scipy.special import chdtrc
 from scipy import linalg
 import sys
-import os
 import time
 
 '''
@@ -89,24 +95,64 @@ def get_parser():
                         metavar="<count>")
     return parser
 
-def center_genotypes(int8_x, mat_x):
+def cross_product(mat_a, mat_b):
     '''
-    Fill mat_x with centered genotypes (variants in rows).
-    Missing genotypes (-9) are replaced with the variant mean.
-    Return allele counts and numbers of nonmissing genotypes.
+    Compute mat_a mat_b' for float32 matrices.
+    Products are computed in chunks of samples and summed in float64, because
+    rounding errors build up over many samples if summed in float32.
     '''
-    np.copyto(mat_x, int8_x)
-    is_miss = None
-    obs_cts = np.full([int8_x.shape[0],1], int8_x.shape[1], dtype=np.float32)
-    if int8_x.min() < 0:
-        is_miss = int8_x < 0
-        mat_x[is_miss] = 0
-        obs_cts -= is_miss.sum(axis=1, keepdims=True)
-    x_sums = mat_x.sum(axis=1, keepdims=True)
-    mat_x -= x_sums/np.maximum(obs_cts, 1)
-    if is_miss is not None:
-        mat_x[is_miss] = 0
-    return x_sums, obs_cts
+    chunk = 20000
+    res = np.zeros([mat_a.shape[0],mat_b.shape[0]], dtype=np.float64)
+    for i in range(0, mat_a.shape[1], chunk):
+        res += np.matmul(mat_a[:,i:(i+chunk)], np.transpose(mat_b[:,i:(i+chunk)]))
+    return res
+
+def sum_squares(vec_x):
+    chunk = 20000
+    return sum(float(np.dot(x, x)) for x in (vec_x[i:(i+chunk)] for i in range(0, vec_x.size, chunk)))
+
+def load_variants(pf, var_idx, mat_x, vec_y, vec_rr, Q, mac):
+    '''
+    Fill mat_x with processed genotypes (variants in rows).
+    Genotypes are centered, weighted by vec_rr (if not None), and adjusted 
+    for covariates by Q (if not None). Missing genotypes (-9) are replaced 
+    with the variant mean.
+    Variants are processed one by one to make good use of CPU cache.
+    Return xx, xy, allele count means, and whether variants are too rare to test.
+    '''
+    var_ct, sample_ct = mat_x.shape
+    xx = np.empty(var_ct, dtype=np.float64)
+    xy = np.empty(var_ct, dtype=np.float32)
+    means = np.empty(var_ct, dtype=np.float32)
+    is_rare = np.empty(var_ct, dtype=bool)
+    int8vec_x = np.empty(sample_ct, dtype=np.int8)
+    for i in range(var_ct):
+        vec_x = mat_x[i]
+        pf.read(var_idx[i], int8vec_x)
+        np.copyto(vec_x, int8vec_x)
+        is_miss = None
+        obs_ct = sample_ct
+        if int8vec_x.min() < 0:
+            is_miss = int8vec_x < 0
+            vec_x[is_miss] = 0
+            obs_ct = sample_ct - np.count_nonzero(is_miss)
+        x_sum = vec_x.sum()
+        is_rare[i] = x_sum <= mac or (2*obs_ct - x_sum) <= mac
+        means[i] = x_sum/max(obs_ct, 1)
+        vec_x -= means[i]
+        if is_miss is not None:
+            vec_x[is_miss] = 0
+        xy[i] = np.dot(vec_x, vec_y)
+        if vec_rr is not None:
+            vec_x *= vec_rr
+        if Q is None:
+            xx[i] = sum_squares(vec_x)
+    if Q is not None:
+        # in-place mat_x -= (mat_x Q) Q'
+        linalg.blas.sgemm(-1.0, Q, np.matmul(mat_x, Q), beta=1.0, c=np.transpose(mat_x), trans_b=True, overwrite_c=True)
+        for i in range(var_ct):
+            xx[i] = sum_squares(mat_x[i])
+    return xx, xy, means, is_rare
 
 
 if __name__ == "__main__":
@@ -114,7 +160,7 @@ if __name__ == "__main__":
     
     print("*******************************************************************")
     print("* SLEMM-GWA by Jicai Jiang")
-    print("* Last Modified: Sat, 26 Dec 2026")
+    print("* Last Modified: Sun, 27 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()
@@ -302,6 +348,11 @@ if __name__ == "__main__":
     # qr decomposition of covariate matrix
     Q = linalg.qr(mat_covar, mode = "economic")[0]
     del mat_covar
+    # skip unnecessary weighting and covariate adjustment
+    if is_one_rr:
+        vec_rr = None
+        if is_const_covar:
+            Q = None
     print("Completed QR decomposition of covariate matrix.")
     
     '''
@@ -382,83 +433,68 @@ if __name__ == "__main__":
     st_xx = np.empty(tested_var_ct, dtype=np.float32)
     st_xy = np.empty(tested_var_ct, dtype=np.float32)
     with pgenlib.PgenReader(pgen.encode(), raw_sample_ct = raw_sample_ct, sample_subset = sample_subset) as pf:
-        buf1 = np.empty([window_size,sample_ct], dtype=np.int8)
-        buf2 = np.empty([window_size,sample_ct], dtype=np.float32)
-        rvars = np.empty(window_size, dtype=np.float32)
-        mat_h = np.empty([window_size,window_size], dtype=np.float32)
-        mat_c = np.empty([window_size,window_size], dtype=np.float32)
+        # processed genotypes of the model variants in a window
+        buf = np.empty([window_size,sample_ct], dtype=np.float32)
+        buf_xx = np.empty(window_size, dtype=np.float64)
+        buf_xy = np.empty(window_size, dtype=np.float32)
+        buf_means = np.empty(window_size, dtype=np.float32)
+        buf_rare = np.empty(window_size, dtype=bool)
+        mat_h = np.empty([window_size,window_size], dtype=np.float64)
+        mat_corner = np.empty([window_step,window_step], dtype=np.float64)
         # genotypes of the variants tested at a time
-        block_size = min(args.block, tested_var_ct)
-        int8mat_x = np.empty([block_size,sample_ct], dtype=np.int8)
-        fltmat_x = np.empty([block_size,sample_ct], dtype=np.float32)
-        
-        half_int8 = np.empty([window_step,sample_ct], dtype=np.int8)
-        half = np.empty([window_step,sample_ct], dtype=np.float32)
-        half_rvars = np.empty(window_step, dtype=np.float32)
-        mat_corner = np.empty([window_step,window_step], dtype=np.float32)
+        mat_x = None
         
         print("There are", window_ct, "windows.")
         for i in range(window_ct):
             print("  Processing window", i)
+            window = windows[i]
             if i == 0 or i == window_ct-1:
-                pf.read_list(windows[i], buf1)
-                buf2_sums, buf2_obs = center_genotypes(buf1, buf2)
-                buf2_rmeans = buf2_sums/np.maximum(buf2_obs, 1)
-                rvars = ((2.-buf2_rmeans) * buf2_rmeans/2.)[:,0]
-                if(not is_one_rr):
-                    buf2 *= vec_rr
-                if(not (is_one_rr and is_const_covar)):
-                    buf2 -= np.matmul(np.matmul(buf2,Q), np.transpose(Q))
-                mat_h = np.matmul(buf2, np.transpose(buf2))
-                
-                half = buf2[window_step:,]
-                half_rvars = rvars[window_step:]
+                buf_xx[:], buf_xy[:], buf_means[:], buf_rare[:] = load_variants(pf, window, buf, vec_y, vec_rr, Q, args.mac)
+                mat_h[:] = cross_product(buf, buf)
             else:
-                buf2[:window_step,] = half
-                rvars[:window_step] = half_rvars
-                pf.read_list(windows[i][window_step:], half_int8)
-                half = np.empty([window_step,sample_ct], dtype=np.float32)
-                half_sums, half_obs = center_genotypes(half_int8, half)
-                half_rmeans = half_sums/np.maximum(half_obs, 1)
-                half_rvars = ((2.-half_rmeans) * half_rmeans/2.)[:,0]
-                if(not is_one_rr):
-                    half *= vec_rr
-                if(not (is_one_rr and is_const_covar)):
-                    half -= np.matmul(np.matmul(half,Q), np.transpose(Q))
-                
-                buf2[window_step:,] = half
-                rvars[window_step:] = half_rvars
+                # the first half is the second half of the previous window
+                for arr in (buf, buf_xx, buf_xy, buf_means, buf_rare):
+                    arr[:window_step] = arr[window_step:]
+                half = buf[window_step:]
+                buf_xx[window_step:], buf_xy[window_step:], buf_means[window_step:], buf_rare[window_step:] = \
+                    load_variants(pf, window[window_step:], half, vec_y, vec_rr, Q, args.mac)
                 mat_h[:window_step,:window_step] = mat_corner
-                mat_h[:window_step,window_step:] = np.matmul(buf2[:window_step,], np.transpose(half))
+                mat_h[:window_step,window_step:] = cross_product(buf[:window_step], half)
                 mat_h[window_step:,:window_step] = np.transpose(mat_h[:window_step,window_step:])
-                mat_h[window_step:,window_step:] = np.matmul(half, np.transpose(half))
-            
+                mat_h[window_step:,window_step:] = cross_product(half, half)
             np.copyto(mat_corner, mat_h[window_step:,window_step:])
-            mat_h.ravel()[::mat_h.shape[1]+1] += model_snp_ct*tau*rvars
-            mat_c, low = linalg.cho_factor(mat_h, overwrite_a=True)
+            
             bound_start = int(window_bound[i,0])
             bound_end = int(window_bound[i,1])
-            for start_idx in range(bound_start, bound_end, block_size):
-                # the last set of variants may be smaller than block_size
-                end_idx = min(start_idx + block_size, bound_end)
-                print("    Scanning variants", start_idx, "-", end_idx-1)
-                int8_x = int8mat_x[:(end_idx-start_idx),]
-                pf.read_range(start_idx, end_idx, int8_x)
-                mat_x = fltmat_x[:(end_idx-start_idx),]
-                x_sums, obs_cts = center_genotypes(int8_x, mat_x)
-                is_rare = np.logical_or(x_sums <= args.mac, (2*obs_cts - x_sums) <= args.mac)[:,0]
-                xy = np.matmul(mat_x, vec_y)
-                if(not is_one_rr):
-                    mat_x *= vec_rr
-                if(not (is_one_rr and is_const_covar)):
-                    mat_x -= np.matmul(np.matmul(mat_x,Q), np.transpose(Q))
-                mat_zx = np.matmul(buf2, np.transpose(mat_x))
-                xx = np.einsum('ij,ij->i', mat_x, mat_x)
-                xx -= np.einsum('ij,ij->j', mat_zx, linalg.cho_solve((mat_c, low), mat_zx))
-                xy[is_rare] = np.nan
+            # variants to be tested in this window
+            # For model variants, everything needed is already in buf_* and mat_h.
+            in_bound = np.logical_and(window >= bound_start, window < bound_end)
+            model_idx = window[in_bound]
+            model_zx = mat_h[:,in_bound]
+            other_idx = np.setdiff1d(np.arange(bound_start, bound_end, dtype=np.uint32), model_idx)
+            
+            mat_h.ravel()[::window_size+1] += model_snp_ct*tau*((2.-buf_means) * buf_means/2.)
+            mat_l = linalg.cholesky(mat_h, lower=True)
+            
+            print("    Scanning variants", bound_start, "-", bound_end-1)
+            if model_idx.size > 0:
+                list_idx = model_idx - chr_start_idx
+                sol = linalg.solve_triangular(mat_l, model_zx, lower=True)
+                st_xx[list_idx] = buf_xx[in_bound] - np.square(sol).sum(axis=0)
+                st_xy[list_idx] = buf_xy[in_bound]
+                st_xx[list_idx[buf_rare[in_bound]]] = np.nan
+            for start in range(0, other_idx.size, args.block):
+                block_idx = other_idx[start:(start+args.block)]
+                if mat_x is None or mat_x.shape[0] < block_idx.size:
+                    mat_x = np.empty([block_idx.size,sample_ct], dtype=np.float32)
+                block_x = mat_x[:block_idx.size]
+                xx, xy, _, is_rare = load_variants(pf, block_idx, block_x, vec_y, vec_rr, Q, args.mac)
+                sol = linalg.solve_triangular(mat_l, cross_product(buf, block_x), lower=True)
+                xx -= np.square(sol).sum(axis=0)
                 xx[is_rare] = np.nan
-                st_xy[(start_idx-chr_start_idx):(end_idx-chr_start_idx)] = xy
-                st_xx[(start_idx-chr_start_idx):(end_idx-chr_start_idx)] = xx
+                list_idx = block_idx - chr_start_idx
+                st_xx[list_idx] = xx
+                st_xy[list_idx] = xy
     # compute statistics for report
     st_xx /= tau
     beta = st_xy/st_xx * cfactor
