@@ -54,7 +54,7 @@ slemm_gwa --pfile ../data/10k --slemm 10k --out 10k.chr1.txt --chr 1
 
 > [!NOTE]
 > Association tests with `slemm_gwa` should be done for each chromosome separately.
-> The example below shows how to run tests for chromosomes 1-20, 10 at a time, and combine results:
+> The example below shows how to run tests for chromosomes 1-20 (10 at a time in parallel) and combine results:
 ```bash
 seq 1 20 | xargs -P 10 -I {} sh -c 'slemm_gwa --pfile ../data/10k --slemm 10k --out 10k.chr{}.txt --chr {} > 10k.chr{}.log'
 
