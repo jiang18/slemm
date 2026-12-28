@@ -8,7 +8,7 @@
 # Jul 31, 2022: added a header line in output
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
 # Dec 26, 2026: replaced missing genotypes with the SNP mean
-# Dec 27, 2026: used one thread by default; sped up covariate adjustment
+# Dec 26, 2026: used one thread by default; sped up covariate adjustment
 
 import os
 # Use one thread by default. This must be done before importing numpy.
@@ -134,7 +134,7 @@ if __name__ == "__main__":
     
     print("*******************************************************************")
     print("* SLEMM-Gamma by Jicai Jiang")
-    print("* Last Modified: Sun, 27 Dec 2026")
+    print("* Last Modified: Sat, 26 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()

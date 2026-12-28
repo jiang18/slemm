@@ -11,8 +11,8 @@
 # Mar 02, 2023: made --maf/--mac behave like PLINK's
 # Dec 26, 2026: tested variants in blocks to speed up associations; added --block
 # Dec 26, 2026: replaced missing genotypes with the SNP mean
-# Dec 27, 2026: used one thread by default; improved precision for large samples
-# Dec 27, 2026: reused window computations for model variants; reduced memory use
+# Dec 26, 2026: used one thread by default; improved precision for large samples
+# Dec 26, 2026: reused window computations for model variants; reduced memory use
 
 import os
 # Use one thread by default. This must be done before importing numpy.
@@ -160,7 +160,7 @@ if __name__ == "__main__":
     
     print("*******************************************************************")
     print("* SLEMM-GWA by Jicai Jiang")
-    print("* Last Modified: Sun, 27 Dec 2026")
+    print("* Last Modified: Sat, 26 Dec 2026")
     print("*******************************************************************")
     
     args = get_parser().parse_args()
