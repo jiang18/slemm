@@ -126,7 +126,7 @@ slemm_gwa --help
 - `slemm_gamma` and `slemm_gwa` use the `--slemm` option to take the output from `slemm --lmm`. 
 - `slemm_gamma` computes GRAMMAR-Gamma association statistics for individual SNPs.
 - `slemm_gwa` computes single-SNP association statistics that closely approximate those from EMMAX or GCTA-MLMA.
-- Both programs use one thread by default. Running chromosomes (`slemm_gwa`) or traits in parallel is recommended over multi-threading. See [examples](../examples/README.md#parallel-computing).
+- Both programs use one thread by default. Running chromosomes or traits in parallel is recommended over multi-threading. See [examples](../examples/README.md#parallel-computing).
 > [!NOTE]
 > See [installation guide](./install.md#use-of-slemm_gammapy-and-slemm_gwapy) for using Python scripts instead of standalone executables.
 
